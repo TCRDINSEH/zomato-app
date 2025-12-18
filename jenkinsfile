@@ -58,7 +58,7 @@ pipeline {
             steps {
                 script {
                     withDockerRegistry(credentialsId: 'docker') {
-                        sh "docker tag zomato tcrd4323/zomato:latest "
+                        sh "docker tag zomato tcrd4323/zomato:latest"
                         sh "docker push tcrd4323/zomato:latest "
                     }
                 }
