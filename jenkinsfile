@@ -42,8 +42,8 @@ pipeline {
             steps {
                 dependencyCheck additionalArguments: '--scan ./ --disableYarnAudit --disableNodeAudit -n', odcInstallation: 'DP-Check'
                 dependencyCheckPublisher pattern: '**/dependency-check-report.xml'
-    }
-}
+            }
+        }
         stage ("Trivy File Scan") {
             steps {
                 sh "trivy fs . > trivy.txt"
@@ -54,55 +54,66 @@ pipeline {
                 sh "docker build -t zomato ."
             }
         }
-        stage ("Tag & Push to DockerHub") {
+        stage ("Tag & Push to GCP Registry") {
             steps {
-                script {
-                    withDockerRegistry(credentialsId: 'docker') {
-                        sh "docker tag zomato tcrd4323/zomato:latest"
-                        sh "docker push tcrd4323/zomato:latest "
-                    }
+                withCredentials([file(credentialsId: 'gcp-service-account-key', variable: 'GOOGLE_APPLICATION_CREDENTIALS')]) {
+                    sh '''
+                    gcloud auth activate-service-account --key-file=$GOOGLE_APPLICATION_CREDENTIALS
+                    gcloud auth configure-docker
+                    docker tag zomato gcr.io/applied-pager-476808-j5/zomato:latest
+                    docker push gcr.io/applied-pager-476808-j5/zomato:latest
+                    '''
                 }
             }
         }
         stage('Docker Scout Image') {
             steps {
                 script{
-                   withDockerRegistry(credentialsId: 'docker', toolName: 'docker'){
-                       sh 'docker-scout quickview tcrd4323/zomato:latest'
-                       sh 'docker-scout cves tcrd4323/zomato:latest'
-                       sh 'docker-scout recommendations tcrd4323/zomato:latest'
-                   }
+                   sh 'docker-scout quickview gcr.io/applied-pager-476808-j5/zomato:latest'
+                   sh 'docker-scout cves gcr.io/applied-pager-476808-j5/zomato:latest'
+                   sh 'docker-scout recommendations gcr.io/applied-pager-476808-j5/zomato:latest'
                 }
             }
         }
-        stage ("Deploy to Container") {
+        stage ("Deploy to GKE") {
             steps {
-                sh 'docker run -d --name zomato -p 3000:3000 tcrd4323/zomato:latest'
+                withCredentials([file(credentialsId: 'gcp-service-account-key', variable: 'GOOGLE_APPLICATION_CREDENTIALS')]) {
+                    sh '''
+                    gcloud auth activate-service-account --key-file=$GOOGLE_APPLICATION_CREDENTIALS
+                    gcloud container clusters get-credentials gke-cluster --region asia-south1 --project applied-pager-476808-j5
+                    
+                    # Update deployment with new image
+                    kubectl set image deployment/zomato zomato=gcr.io/applied-pager-476808-j5/zomato:latest --record
+                    
+                    # Wait for rollout to finish
+                    kubectl rollout status deployment/zomato
+                    '''
+                }
             }
         }
     }
     post {
-    always {
-        emailext attachLog: true,
-            subject: "'${currentBuild.result}'",
-            body: """
-                <html>
-                <body>
-                    <div style="background-color: #FFA07A; padding: 10px; margin-bottom: 10px;">
-                        <p style="color: white; font-weight: bold;">Project: ${env.JOB_NAME}</p>
-                    </div>
-                    <div style="background-color: #90EE90; padding: 10px; margin-bottom: 10px;">
-                        <p style="color: white; font-weight: bold;">Build Number: ${env.BUILD_NUMBER}</p>
-                    </div>
-                    <div style="background-color: #87CEEB; padding: 10px; margin-bottom: 10px;">
-                        <p style="color: white; font-weight: bold;">URL: ${env.BUILD_URL}</p>
-                    </div>
-                </body>
-                </html>
-            """,
-            to: 'dineshrajagopal89@gmail.com',
-            mimeType: 'text/html',
-            attachmentsPattern: 'trivy.txt'
+        always {
+            emailext attachLog: true,
+                subject: "'${currentBuild.result}'",
+                body: """
+                    <html>
+                    <body>
+                        <div style="background-color: #FFA07A; padding: 10px; margin-bottom: 10px;">
+                            <p style="color: white; font-weight: bold;">Project: ${env.JOB_NAME}</p>
+                        </div>
+                        <div style="background-color: #90EE90; padding: 10px; margin-bottom: 10px;">
+                            <p style="color: white; font-weight: bold;">Build Number: ${env.BUILD_NUMBER}</p>
+                        </div>
+                        <div style="background-color: #87CEEB; padding: 10px; margin-bottom: 10px;">
+                            <p style="color: white; font-weight: bold;">URL: ${env.BUILD_URL}</p>
+                        </div>
+                    </body>
+                    </html>
+                """,
+                to: 'dineshrajagopal89@gmail.com',
+                mimeType: 'text/html',
+                attachmentsPattern: 'trivy.txt'
         }
     }
 }
